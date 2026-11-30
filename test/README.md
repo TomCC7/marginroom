@@ -38,6 +38,7 @@ bun run test:acceptance     # real bun run start + browser/API upload/review/exp
 bun run test:all            # unit, API, frontend browser, security, release acceptance
 bun test/mobile-selection.browser.mjs # isolated 360/390/440/1440 selection + viewport checks
 bun test/mobile-selection-storage.mjs # disposable server/DB: precise quote, one submit, draft guard
+bun test/inline-delete.browser.mjs # native mid/tail deletes, scroll/caret and persisted revision
 ```
 
 On a minimal Linux host use `bun run browser:install -- --with-deps` to install

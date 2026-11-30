@@ -18,7 +18,8 @@
  * Maps are monotone, not bijective inside inserted/deleted/replaced regions.
  *
  * Limits: each input/output <=100,000 UTF-16 units; <=100,000 project hunks;
- * Myers distance <=1,024 and <=2,000,000 diagonal/equality work steps. Exceeding
+ * Myers search distance <=1,024 and <=2,000,000 diagonal/equality work steps.
+ * Larger deletion-only scripts use an exact linear subsequence check. Exceeding
  * a limit throws RangeError (diff budget failures have code DIFF_BUDGET), never
  * an enclosing replacement or partial result. Invalid types/bias throw TypeError;
  * invalid coordinates/hunks throw RangeError. Intl.Segmenter is required: lack
@@ -68,6 +69,21 @@ export function differences(before, after) {
   // Empty-middle edits are linear and need no search budget or trace.
   if (!n || !m) {
     operations = Array(n).fill('-').concat(Array(m).fill('+'));
+  } else if (n - m > MAX_DISTANCE) {
+    // If every target grapheme survives in order, the length difference is
+    // the exact minimum number of deletions. No quadratic search is needed.
+    // Keep the existing prefix/suffix alignment and prefer earlier matches.
+    operations = [];
+    let j = prefix, runs = 0;
+    for (let i = prefix; i < aEnd; i++) {
+      if (j < bEnd && a.parts[i] === b.parts[j]) { operations.push('='); j++; }
+      else {
+        // Keep the previous bound on the number of disjoint edits too.
+        if (operations.at(-1) !== '-' && ++runs > MAX_DISTANCE) budgetExceeded();
+        operations.push('-');
+      }
+    }
+    if (j !== bEnd) budgetExceeded();
   } else {
     const limit = Math.min(MAX_DISTANCE, n + m);
     const center = limit + 1;

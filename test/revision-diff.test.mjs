@@ -45,6 +45,15 @@ await test('long sparse edits do not become one enclosing replacement', () => {
   assert.equal(project(before, edits).text, after);
 });
 
+await test('large disjoint deletions use a grapheme-safe linear path', () => {
+  const cut = '👩‍💻'.repeat(1100), before = 'a' + cut + 'keep!';
+  const edits = differences(before, 'akeep');
+  assert.deepEqual(edits, [h(1, 1 + cut.length, cut, ''), h(before.length - 1, before.length, '!', '')]);
+  assert.equal(project(before, edits).text, 'akeep');
+  assert.throws(() => differences(before, 'akeeZ'), /budget/i, 'not a subsequence');
+  assert.throws(() => differences('ax'.repeat(1100), 'a'.repeat(1100)), /budget/i, 'too many separate hunks');
+});
+
 await test('mapping insertions and deletions has explicit left/right bias', () => {
   const inserted = project('abcd', [h(2, 2, '', 'XY')]);
   assert.equal(inserted.text, 'abXYcd');

@@ -20,6 +20,7 @@ viewer:{"pageTitle": "Marginroom · 审稿", "home": "Marginroom 首页", "docum
   "nontext": "非文本元素",
   "range_overlap": "range_overlap：与已保存修订重叠，草稿已保留",
   "revision_stale": "revision_stale：原文或建议已变化，草稿已保留",
+  "diff_budget": "改动过多，无法安全比对。请把这段修改分成几次提交。",
   "unsupported_anchor": "此正文结构暂不支持持续修订，仍可批注",
   "span_stale": "原段落已改变，建议未应用",
   "not_your_doc": "只有文稿所有者可以处理批注",

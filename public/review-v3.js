@@ -105,7 +105,7 @@ function status(text,kind='saved'){ $('#hs-status').dataset.bridgeStatus='false'
 function toast(t){toastCopy=typeof t==='function'?t:()=>t;t=toastCopy();$('#toast').textContent=t;$('#toast').hidden=false;clearTimeout(toast.timer);toast.timer=setTimeout(()=>$('#toast').hidden=true,4000)}
 function errorText(error){
  if(error.code===503&&error.reason==='maintenance')return tr('errors.maintenance');
- const known=new Set(['range_overlap','revision_stale','unsupported_anchor','span_stale','not_your_doc','edit_not_allowed','suggest_not_allowed','rate_limited']);
+ const known=new Set(['diff_budget','range_overlap','revision_stale','unsupported_anchor','span_stale','not_your_doc','edit_not_allowed','suggest_not_allowed','rate_limited']);
  const message=error.reason?(known.has(error.reason)?tr('review.'+error.reason):tr('errors.reason',{reason:error.reason})):error.message;
  return message+(typeof error.existingId==='string'?tr('review.existingRevision',{id:error.existingId.slice(0,8)}):'');
 }

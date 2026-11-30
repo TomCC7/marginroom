@@ -21,6 +21,7 @@ viewer:{"pageTitle": "Marginroom · Review", "home": "Marginroom home", "documen
   "nontext": "Non-text element",
   "range_overlap": "range_overlap: overlaps a saved revision; your draft is retained",
   "revision_stale": "revision_stale: source or revisions changed; your draft is retained",
+  "diff_budget": "Too many changes to compare safely. Submit this paragraph in smaller edits.",
   "unsupported_anchor": "This structure supports comments, not continuous revisions",
   "span_stale": "The paragraph changed; the revision was not applied",
   "not_your_doc": "Only the document owner can handle annotations",
