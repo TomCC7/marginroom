@@ -45,6 +45,7 @@ function rewriteReason(s){
  // never against this whole editable scope.
  return null;
 }
+function selectionReason(s,scope){return scope?rewriteReason(scope):s&&state().interactive?tr('review.interactiveOnly'):null}
 function rewriteAllowed(s){return !rewriteReason(s)}
 const inlineStyle=document.createElement('style');inlineStyle.textContent=inlineDraftCSS;document.head.append(inlineStyle);
 function draftChanged(m){if(!draft)return;draft.body=m.body;composing=!!m.composing;draft.rect=m.rect;positionDraft();status(()=>tr('review.draftStatus'),'dirty')}
@@ -290,7 +291,7 @@ function selectionUI(s){
  $('#selection-context').hidden=!(available&&(!phone.matches||s.element));
  $('#selection-action').hidden=!available||(phone.matches&&!s.element);
  $('#selection-suggest').hidden=!available||!scope;
- const reason=scope?rewriteReason(scope):null,overlap=reason?.id;
+ const reason=selectionReason(s,scope),overlap=reason?.id;
  $('#selection-suggest').disabled=!!reason&&!overlap;
  if(!$('#selection-suggest svg'))$('#selection-suggest').innerHTML=icon('edit',{size:16})+'<span></span>';bind($('#selection-suggest span'),overlap?'review.viewRevision':'review.inlineEdit');
  $('#selection-suggest').title=reason?.text||reason||tr('review.inlineHint');
@@ -522,7 +523,7 @@ async function main(){
  // In edit mode decorate() already restores accepted HTML; never reset a live edit buffer on refocus.
  root.addEventListener('focusout',e=>{const el=e.target.closest('[data-hs-anchor]'),b=el&&editBuffers.get(el.dataset.hsAnchor);if(mode==='edit'&&el&&b&&b.seq>b.saved)saveEdit(el)});
  $('#submit-draft').onclick=submitDraft;$('#cancel-draft').onclick=cancelDraft;
- $('#name-btn').onclick=nameMenu;$('#share-btn').onclick=shareMenu;$('#more-btn').onclick=()=>{pop(()=>`<h3>${tr('review.options')}</h3>`+ (state().canEdit?'<button id="direct-edit-menu">'+(mode==='edit'?tr('review.exitEdit'):tr('review.editSource'))+'</button>':'')+`<button id="history-menu">${tr('review.history')}</button><button id="export-menu">${tr('review.export')}</button><button id="help-menu">${tr('review.help')}</button>`,$('#more-btn'));if($('#direct-edit-menu'))$('#direct-edit-menu').onclick=()=>{changeMode(mode==='edit'?'read':'edit');closePop();status(()=>mode==='edit'?tr('review.editStatus'):tr('review.backBrowse'))};$('#history-menu').onclick=showHistory;$('#export-menu').onclick=async()=>{if(draft||editTimers.size||editInflight)return toast(()=>tr('review.finishExport'));closePop();await bridge.exportHtml()};$('#help-menu').onclick=()=>{toast(()=>tr('review.helpText'));closePop()}};
+ $('#name-btn').onclick=nameMenu;$('#share-btn').onclick=shareMenu;$('#more-btn').onclick=()=>{pop(()=>`<h3>${tr('review.options')}</h3>`+ (state().canEdit?'<button id="direct-edit-menu">'+(mode==='edit'?tr('review.exitEdit'):tr('review.editSource'))+'</button>':'')+`<button id="history-menu">${tr('review.history')}</button><button id="export-menu">${tr('review.export')}</button>${state().retainedOriginal&&!state().interactive?`<button id="export-original-menu">${tr('review.exportOriginal')}</button>`:''}<button id="help-menu">${tr('review.help')}</button>`,$('#more-btn'));if($('#direct-edit-menu'))$('#direct-edit-menu').onclick=()=>{changeMode(mode==='edit'?'read':'edit');closePop();status(()=>mode==='edit'?tr('review.editStatus'):tr('review.backBrowse'))};$('#history-menu').onclick=showHistory;$('#export-menu').onclick=async()=>{if(draft||editTimers.size||editInflight)return toast(()=>tr('review.finishExport'));closePop();await bridge.exportHtml()};if($('#export-original-menu'))$('#export-original-menu').onclick=()=>{closePop();void bridge.exportOriginal()};$('#help-menu').onclick=()=>{toast(()=>tr('review.helpText'));closePop()}};
  $('#hs-versions').onclick=async e=>{const b=e.target.closest('button');if(b?.dataset.previewVersion){const r=await fetch(`/api/version/${encodeURIComponent(docId)}/${b.dataset.previewVersion}`).then(r=>r.json());$('#version-'+b.dataset.previewVersion).textContent=JSON.stringify(r.overlay,null,2)}if(b?.dataset.restoreVersion){if(draft||!confirm(tr('review.restoreConfirm')))return;try{await api(`/api/restore/${encodeURIComponent(docId)}`,{versionId:Number(b.dataset.restoreVersion)});await refresh(true);showHistory()}catch(err){toast(()=>errorText(err))}}};
  document.addEventListener('pointerdown',e=>{if(e.target.closest('[data-locale-select]'))return;if(!e.target.closest('#popover,#name-btn,#share-btn,#more-btn'))closePop()});
  document.addEventListener('keydown',e=>{if($('#leave-dialog').open){if(e.key==='Escape'){e.preventDefault();stayHere()}return}if(!$('#composer').hidden)return;if(e.key==='Escape'){if(!$('#popover').hidden){e.preventDefault();closePop(true);return}if(!$('#selection-context').hidden&&dismissTarget(true)){e.preventDefault();return}picker?.clear();staticPreview?.send({type:'clearTarget'});state().frame?.contentWindow?.postMessage({type:'clearTarget'},'*');if(draft)cancelDraft();else{closeComposer();closeDiscussion();closeNav();closePop();$('#hs-versions').classList.remove('open')}}if((e.ctrlKey||e.metaKey)&&e.key==='Enter'&&draft){e.preventDefault();submitDraft()}});
@@ -551,7 +552,7 @@ function paintViewerLocale(){
  if(toastCopy&&!$('#toast').hidden)$('#toast').textContent=toastCopy();
  if(popCopy&&!$('#popover').hidden)patchShell($('#popover'),popCopy());
  for(const n of $$('#hs-versions .version-time'))n.textContent=date(n.dataset.ts);
- const scope=elementScope(selected),reason=scope?rewriteReason(scope):null;if(selected){const note=$('#rewrite-reason');if(note)note.textContent=reason?.text||reason||'';$('#selection-suggest').title=reason?.text||reason||tr('review.inlineHint');$('#mobile-selection [role="status"]').textContent=reason?.text||reason||tr(selected.element?'review.selectedElement':'review.selectedText');}
+ const scope=elementScope(selected),reason=selectionReason(selected,scope);if(selected){const note=$('#rewrite-reason');if(note)note.textContent=reason?.text||reason||'';$('#selection-suggest').title=reason?.text||reason||tr('review.inlineHint');$('#mobile-selection [role="status"]').textContent=reason?.text||reason||tr(selected.element?'review.selectedElement':'review.selectedText');}
  renderList(true,true);renderThreads(true,true);
  syncDiscussion();
  $('#nav-toggle').setAttribute('aria-label',tr($('#nav-toggle').getAttribute('aria-expanded')==='true'?'review.collapseNav':'review.expandNav'));

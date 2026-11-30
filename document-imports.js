@@ -1,3 +1,4 @@
+import {srcsetReferences} from './public/srcset.js';
 import {parse} from 'parse5';
 import path from 'node:path';
 import {mkdirSync,writeFileSync,renameSync,readFileSync,existsSync,rmSync,readdirSync,openSync,fsyncSync,closeSync} from 'node:fs';
@@ -8,8 +9,6 @@ import {BUNDLE_LIMITS,importLimits} from './import-limits.js';
 export {BUNDLE_LIMITS};
 export function moduleImports(text){try{return lex(text)[0].filter(i=>typeof i.n==='string');}catch{throw new ImportError('invalid_javascript');}}
 export class ImportError extends Error {constructor(code,status=400){super(code);this.code=code;this.status=status;}}
-// URL-token phase of the HTML srcset algorithm: commas inside data URLs are not separators.
-export function srcsetReferences(text){const out=[];let p=0;while(p<text.length){while(/[\s,]/.test(text[p]||'')&&p<text.length)p++;const s=p;while(p<text.length&&!/\s/.test(text[p]))p++;let e=p;while(e>s&&text[e-1]===',')e--;if(e>s)out.push({s,e,url:text.slice(s,e)});if(e<p)continue;let parens=0;while(p<text.length){const c=text[p++];if(c==='(')parens++;if(c===')')parens=Math.max(0,parens-1);if(c===','&&!parens)break;}}return out;}
 export function safePath(value){return typeof value==='string' && value.length<=512 && !value.includes('\\') && !value.includes('\0') && !value.startsWith('/') && value.split('/').every(p=>p && p!=='.' && p!=='..') && !/%(?:2e|2f|5c)/i.test(value);}
 // Static declared dependencies only; no script execution, network requests or workspace scans.
 export function dependencies(text,name,{rootRelative=true}={}){

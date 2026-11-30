@@ -154,6 +154,7 @@ viewer:{"pageTitle": "Marginroom · Review", "home": "Marginroom home", "documen
   "options": "Document options",
   "exitEdit": "Exit direct editing",
   "editSource": "Edit source directly",
+  "exportOriginal": "Download original HTML",
   "export": "Export accepted HTML",
   "help": "Review help",
   "editStatus": "Editing source · exit from the menu",

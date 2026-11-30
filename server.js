@@ -75,10 +75,7 @@ async function readDocHtml(id) {
   try { return await readFile(file, 'utf8'); } catch { return null; }
 }
 
-// The un-stripped ORIGINAL bytes of an interactive doc, or null if this doc has
-// no raw copy (it's a plain static deliverable). Only interactive uploads store a
-// .raw.html. This is the source rendered in the sandboxed iframe AND the source
-// the reviewed download is rebuilt from — never the live post-JS DOM.
+// The retained original, which may be static or interactive.
 async function readRawHtml(id) {
   if (!isValidDocId(id)) return null;
   const file = path.join(DOCS_DIR, `${id}.raw.html`);
@@ -86,8 +83,7 @@ async function readRawHtml(id) {
   try { return await readFile(file, 'utf8'); } catch { return null; }
 }
 
-// Whether an interactive raw copy exists for this doc (drives the viewer's choice
-// between the inert inline path and the sandboxed-iframe path).
+// Original availability is independent of how it is rendered.
 async function docHasRaw(id) {
   if (!isValidDocId(id)) return false;
   const file = path.join(DOCS_DIR, `${id}.raw.html`);
@@ -111,12 +107,8 @@ function decodeAttrEntities(s) {
     .replace(/&colon;/gi, ':');
 }
 
-// Does this HTML contain active content (scripts / inline handlers / javascript:
-// URLs)? Uses the SAME signals stripActiveContent scrubs, so "hasActiveContent"
-// is exactly "stripActiveContent would change something". A doc that trips this
-// is an INTERACTIVE doc: we keep its un-stripped original (docs/<id>.raw.html) and
-// render it in a sandboxed iframe so its own JS can run, contained. A doc that
-// doesn't is a plain styled deliverable and takes the existing inert render path.
+// Legacy upload signals for preserving an unstripped copy. Keep legacy writes
+// unchanged; render classification for retained originals is separate.
 function hasActiveContent(html) {
   const s = String(html);
   if (/<script\b/i.test(s)) return true;
@@ -129,6 +121,27 @@ function hasActiveContent(html) {
     if (/^\s*javascript:/i.test(decodeAttrEntities(val))) return true;
   }
   return false;
+}
+
+// Read-time classification, also for bundles imported before renderMode existed.
+// Inspect the parsed entry, not unrelated bundle members or strings in prose.
+// Treat unknown script types and nested browsing contexts conservatively.
+function needsInteractive(html) {
+  function active(node) {
+    if (['script', 'iframe', 'frame', 'frameset', 'object', 'embed'].includes(node.tagName)) return true;
+    if (node.tagName === 'meta' && node.attrs?.some(({name,value}) => name === 'http-equiv' && /^refresh$/i.test(value.trim()))) return true;
+    if (node.attrs?.some(({name,value}) => name.startsWith('on') || name === 'srcdoc' ||
+      (['href','src','action','formaction','data'].includes(name) &&
+       /^(javascript|vbscript|data:text\/html):/i.test(value.replace(/[\u0000-\u0020\u007f]/g,''))))) return true;
+    return !!node.childNodes?.some(active) || !!(node.content && active(node.content));
+  }
+  try { return active(parse(html)); } catch { return true; }
+}
+
+function bundleResourceBase(id, imported) {
+  if (!imported) return null;
+  const entryDirectory = imported.entry.slice(0, imported.entry.lastIndexOf('/') + 1);
+  return `/bundles/${id}/${entryDirectory}`;
 }
 
 function stripActiveContent(html) {
@@ -159,7 +172,7 @@ async function listDocs() {
   let entries;
   try { entries = await readdir(DOCS_DIR, { withFileTypes: true }); } catch { return []; }
   return entries
-    // .raw.html is the interactive original that shadows <id>.html — not a doc of
+    // .raw.html is the retained original that shadows <id>.html — not a doc of
     // its own, so exclude it (else it would list as a phantom "<id>.raw").
     .filter((e) => e.isFile() && e.name.endsWith('.html') && !e.name.endsWith('.raw.html'))
     .map((e) => e.name.slice(0, -'.html'.length))
@@ -546,9 +559,7 @@ export function createApp(db, opts = {}) {
     res.json({ ok: true, id });
   }));
 
-  // GET /api/doc/:id -> { id, baseHtml, overlay, config, hasRaw }
-  // hasRaw=true means this is an INTERACTIVE doc with an original kept at
-  // <id>.raw.html — the viewer then uses the sandboxed-iframe path (see /api/raw).
+  // hasRaw reports retained source; renderMode tells viewers how to display it.
   app.get('/api/doc/:id', readLimiter, maintenance.track(async (req, res) => {
     const { id } = req.params;
     if (!isValidDocId(id)) return res.status(400).json({ error: 'invalid_doc_id' });
@@ -560,8 +571,14 @@ export function createApp(db, opts = {}) {
     const access = getDocAccess(db, id);
     const mine = ownsDoc(req, id);
     noStore(res);
+    const imported = imports.get(id);
+    const hasRaw = await docHasRaw(id);
+    const raw = hasRaw ? await readRawHtml(id) : null;
+    // If a retained file cannot be read, keep the prior route and its load error.
+    const renderMode = hasRaw && (raw === null || needsInteractive(raw)) ? 'interactive' : 'static';
     res.json({
-      id, baseHtml, renderHtml:imports.get(id)?bundleProjection(baseHtml,imports.get(id).entry,`/bundles/${id}/`):baseHtml, overlay: getOverlay(db, id), config, hasRaw: await docHasRaw(id),
+      id, baseHtml, renderHtml: imported ? bundleProjection(baseHtml, imported.entry, `/bundles/${id}/`) : baseHtml,
+      resourceBase: bundleResourceBase(id, imported), overlay: getOverlay(db, id), config, hasRaw, renderMode,
       access, isDocOwner: mine,
       canEdit: mine || access === 'edit',
       canSuggest: mine || access !== 'view',
@@ -596,7 +613,7 @@ export function createApp(db, opts = {}) {
     res.json({ ok: true, access: level });
   }));
 
-  // GET /api/raw/:id -> the un-stripped ORIGINAL bytes of an interactive doc, as
+  // GET /api/raw/:id -> the un-stripped ORIGINAL bytes of a retained doc, as
   // JSON { id, rawHtml }. This is the ONLY way the viewer gets the runnable HTML,
   // and it deliberately returns JSON (not a navigable text/html document): the raw
   // bytes are attacker-controlled, so we never let them be a top-level page on our
@@ -614,7 +631,7 @@ export function createApp(db, opts = {}) {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Content-Security-Policy', 'sandbox allow-scripts');
     const imported=imports.get(id);
-    const resourceBase=imported ? `/bundles/${id}/${imported.entry.split('/').slice(0,-1).join('/')}${imported.entry.includes('/')?'/':''}` : null;
+    const resourceBase=bundleResourceBase(id, imported);
     res.json({ id, rawHtml, resourceBase, renderHtml:imported?bundleProjection(rawHtml,imported.entry,`/bundles/${id}/`):rawHtml });
   }));
 
@@ -630,8 +647,7 @@ export function createApp(db, opts = {}) {
   app.post('/api/snapshot/:id', writeLimiter, maintenance.track(async (req, res) => {
     const { id } = req.params;
     if (!isValidDocId(id)) return res.status(400).json({ error: 'invalid_doc_id' });
-    // Only snapshot docs that exist and actually have a runnable original — a static
-    // doc has no live frame to snapshot, so there's nothing to sanitize here.
+    // Preserve the legacy raw-availability gate for callers of this API.
     if (!(await docHasRaw(id))) return res.status(404).json({ error: 'no_raw' });
     const { html } = req.body || {};
     if (typeof html !== 'string' || html.length === 0) return res.status(400).json({ error: 'invalid_html' });

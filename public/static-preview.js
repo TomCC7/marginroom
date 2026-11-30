@@ -19,14 +19,14 @@ export function sanitizeStatic(doc) {
  return doc;
 }
 export function createStaticPreview({docId,bridge,root,onMessage,getMode=()=> 'read'}) {
- let frame=null,active=false,ready=false,source=null,boot=null,suspended=null,captureId=0;
+ let bundled=false,frame=null,active=false,ready=false,source=null,boot=null,suspended=null,captureId=0;
  const captures=new Map();
  const token=[...crypto.getRandomValues(new Uint32Array(4))].map(n=>n.toString(16).padStart(8,'0')).join('');
  const send=data=>{if(ready&&frame?.isConnected)frame.contentWindow?.postMessage({channel:'static-preview',token,...data},'*')};
  const controls=()=>[...root.querySelectorAll('input,textarea,select')];
  const formState=()=>controls().map(n=>({value:n.value,checked:n.checked,selected:n.tagName==='SELECT'?[...n.options].map(o=>o.selected):null}));
  function applyForms(values){if(!Array.isArray(values))return;controls().forEach((n,i)=>{const v=values[i];if(!v||typeof v.value!=='string')return;n.value=v.value;n.checked=v.checked===true;if(n.tagName==='SELECT'&&Array.isArray(v.selected))[...n.options].forEach((o,j)=>o.selected=v.selected[j]===true)})}
- const blocks=()=>[...bridge.state.anchorMap,...bridge.state.commentMap].map(([anchor,el])=>({anchor,html:el.innerHTML,editable:el.contentEditable,title:el.title,thread:el.dataset.reviewBlockThread||''}));
+ const blocks=()=>[...bridge.state.anchorMap,...bridge.state.commentMap].map(([anchor,el])=>({anchor,html:bundled?bridge.cloneForStaticPreview(el).innerHTML:el.innerHTML,editable:el.contentEditable,title:el.title,thread:el.dataset.reviewBlockThread||''}));
  function sync(){send({type:'sync',blocks:blocks(),mode:getMode()})}
  window.addEventListener('message',e=>{
   const m=e.data;
@@ -40,17 +40,18 @@ export function createStaticPreview({docId,bridge,root,onMessage,getMode=()=> 'r
   if(m.type==='selection'&&captures.has(m.requestId)){captures.get(m.requestId)(m);captures.delete(m.requestId)}
  });
  async function create(){
-  source??=fetch(`/api/doc/${encodeURIComponent(docId)}`).then(async r=>{if(!r.ok)throw Error('Static preview source unavailable');const j=await r.json();return j.renderHtml||j.baseHtml});
-  const parsed=sanitizeStatic(new DOMParser().parseFromString(await source,'text/html'));
+  source??=fetch(`/api/doc/${encodeURIComponent(docId)}`).then(async r=>{if(!r.ok)throw Error('Static preview source unavailable');const j=await r.json();return j});
+  const data=await source;bundled=!!data.resourceBase;
+  const parsed=sanitizeStatic(new DOMParser().parseFromString(data.renderHtml||data.baseHtml,'text/html'));
   // Article strips global author sheets to protect shell chrome. Preserve the
   // original body sheets here, in source order, inside the opaque preview only.
   const bodySheets=[...parsed.body.querySelectorAll('style,link[rel~="stylesheet" i]')];
   parsed.head.append(...bodySheets);
-  parsed.body.replaceChildren(...[...root.childNodes].filter(n=>n!==frame).map(n=>n.cloneNode(true)));
+  parsed.body.replaceChildren(...[...root.childNodes].filter(n=>n!==frame).map(n=>bundled?bridge.cloneForStaticPreview(n):n.cloneNode(true)));
   sanitizeStatic(parsed);
   // The source's unscoped head CSS and body attributes run at the real viewport.
-  const base=parsed.createElement('base');base.href=location.href;parsed.head.prepend(base);
-  const config=parsed.createElement('script');config.textContent=`window.__staticPreviewToken=${JSON.stringify(token)}`;parsed.body.append(config);
+  const base=parsed.createElement('base');base.href=data.resourceBase?new URL(data.resourceBase,location.origin).href:location.href;parsed.head.prepend(base);
+  const config=parsed.createElement('script');config.textContent=`window.__staticPreviewToken=${JSON.stringify(token)};window.__staticBundleRoot=${bundled&&data.hasRaw===true}`;parsed.body.append(config);
   if(docId==='metal-arm-payload-plan-v2'){
    const {enhanceMetalPlanPreview}=await import('./metal-arm-plan.js');
    await enhanceMetalPlanPreview(parsed,token,send);

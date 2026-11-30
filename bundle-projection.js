@@ -1,5 +1,6 @@
+import {srcsetReferences} from './public/srcset.js';
 import {parse,serialize} from 'parse5';
-import {moduleImports,resourcePath,ImportError,srcsetReferences} from './document-imports.js';
+import {moduleImports,resourcePath,ImportError} from './document-imports.js';
 // A served projection only: originals, hashes and exported source stay byte-identical.
 // Rewrite declared URLs, never arbitrary strings or dynamic fetch/routing code.
 export function bundleProjection(text,name,base){

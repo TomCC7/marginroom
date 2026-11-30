@@ -156,3 +156,11 @@ foreign overlap and stale draft retention. `bun test/draft-diff.browser.mjs`
 checks native undo/redo/IME and inline deletion flow, including long cross-line runs.
 `REVISION_RUNTIME` selects an independent CURRENT-derived candidate; optional
 `REVISION_ARTIFACTS` selects native screenshot/evidence output.
+
+### Imported document render modes
+
+Run `bun run test:import-render-mode` with Chromium installed. It uses a real
+loopback server, a disposable SQLite database, and nested HTML bundles. The
+`/api/doc/:id` response separates original availability (`hasRaw`) from
+`renderMode` (`static` or `interactive`). Older clients may continue to use
+`hasRaw`; a newer viewer also tolerates servers without `renderMode`.

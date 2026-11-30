@@ -1,3 +1,4 @@
+import {srcsetReferences} from './srcset.js';
 import {frameLocaleSource} from './frame-locale.js';
 import {t as tr,locale,bind,onLocaleChange} from './i18n.js';
 // markmyword viewer — edit-in-place + version history (MVP).
@@ -68,6 +69,57 @@ let frame = null;
 let frameAnchors = new Set();
 let frameOrigText = {};   // anchor -> original rendered text (for source-patch)
 let interactive = false;
+let retainedOriginal = false;
+let bundleAttributes = new WeakMap();
+const previewCloneDocument = document.implementation.createHTMLDocument();
+
+// Fall back for older servers, but a retained original is not a rendering mode.
+function isInteractive(data) {
+  if (data.renderMode === 'static') return false;
+  if (data.renderMode === 'interactive') return true;
+  return data.hasRaw === true;
+}
+
+function resolveBundleAttributes(root, resourceBase) {
+  const originals = new WeakMap();
+  if (!resourceBase) return originals;
+  const base = new URL(resourceBase, location.origin);
+  const scope = base.pathname.split('/').slice(0,3).join('/')+'/';
+  const url = value => {
+    const raw = value.trim();
+    if (!raw || /^[#/?]|^[a-z][a-z\d+.-]*:/i.test(raw)) return value;
+    const resolved = new URL(raw, base);
+    return resolved.origin === base.origin && resolved.pathname.startsWith(scope)
+      ? resolved.pathname + resolved.search + resolved.hash : '';
+  };
+  for (const el of root.querySelectorAll('[src],[srcset],[poster],image[href],use[href]')) {
+    const before = {};
+    for (const attr of ['src','srcset','poster', ...(['image','use'].includes(el.localName) ? ['href'] : [])]) {
+      const value = el.getAttribute(attr);
+      if (!value) continue;
+      let projected = value;
+      if (attr === 'srcset') {
+        for (const ref of srcsetReferences(value).reverse()) projected = projected.slice(0,ref.s) + url(ref.url) + projected.slice(ref.e);
+      } else projected = url(value);
+      if (projected !== value) { before[attr] = value; el.setAttribute(attr,projected); }
+    }
+    if (Object.keys(before).length) originals.set(el,before);
+  }
+  return originals;
+}
+
+// The iframe owns the resource base, so restore literal source URLs there. In
+// particular c3 element locators hash src/href, not their resolved URL.
+function cloneForStaticPreview(node) {
+  const clone = previewCloneDocument.importNode(node, true);
+  if (node.nodeType === 1) {
+    const clones = [clone,...clone.querySelectorAll('*')];
+    [node,...node.querySelectorAll('*')].forEach((el,i) => {
+      for (const [attr,value] of Object.entries(bundleAttributes.get(el)||{})) clones[i].setAttribute(attr,value);
+    });
+  }
+  return clone;
+}
 
 // If an owner arrived here with ?key=… (the server has already set the owner
 // cookie on this request), strip it from the visible URL so the secret can't
@@ -212,7 +264,7 @@ function writeGroupText(container, text) {
   for (let i = 0; i < shells.length; i++) shells[i].textContent = paras[i] ?? '';
 }
 
-function renderBaseHtml(baseHtml) {
+function renderBaseHtml(baseHtml, resourceBase) {
   const parsed = new DOMParser().parseFromString(baseHtml, 'text/html');
   // DOMParser makes scripts inert only in the detached document. Imported
   // handlers, srcdoc frames and plugin documents would run at the viewer origin.
@@ -245,7 +297,9 @@ function renderBaseHtml(baseHtml) {
   });
   root.innerHTML = '';
   const kids = parsed.body ? Array.from(parsed.body.childNodes) : [];
-  for (const n of kids) root.appendChild(document.importNode(n, true));
+  // Resolve in the inert document before adopting resources into the viewer.
+  bundleAttributes = resolveBundleAttributes(parsed.body, resourceBase);
+  root.append(...kids.map(n => document.adoptNode(n)));
 }
 
 // Apply overlay text onto matching anchors. Returns count of stale (unmatched)
@@ -1341,8 +1395,10 @@ async function boot(overlayOverride) {
   canEdit = data.canEdit !== false;
   canSuggest = data.canSuggest !== false;
   // Interactive (JS) doc -> sandboxed-iframe path (skips the inline pipeline).
-  if (data.hasRaw) return bootInteractive(data);
-  renderBaseHtml(data.renderHtml||data.baseHtml);
+  retainedOriginal = data.hasRaw === true;
+  interactive = isInteractive(data);
+  if (interactive) return bootInteractive(data);
+  renderBaseHtml(data.renderHtml||data.baseHtml, data.resourceBase);
   // Apply block-grouping from per-doc config BEFORE anchoring, so grouped
   // containers are anchored as one unit. (Config lives in docs/<id>.config.json
   // so HTML formatters can't strip the marker.)
@@ -1401,6 +1457,14 @@ async function boot(overlayOverride) {
 // your repo, re-upload, whatever). Edits are applied; suggestions/comments are
 // review-time metadata and are intentionally NOT baked into the exported file.
 // Trigger a browser download of an HTML string.
+async function downloadRetainedOriginal() {
+  try {
+    const res = await fetch(`/api/raw/${encodeURIComponent(docId)}`);
+    if (!res.ok) throw Error('original unavailable');
+    saveHtmlFile((await res.json()).rawHtml, 'original');
+  } catch { setStatus('error', ()=>tr('notice.downloadFailed')); }
+}
+
 function saveHtmlFile(out, suffix) {
   const blob = new Blob([out], { type: 'text/html' });
   const url = URL.createObjectURL(blob);
@@ -1436,7 +1500,7 @@ async function downloadSnapshot() {
 // can't have both an interactive file AND baked-in edits at once.
 async function downloadHtml() {
   const data0 = await fetch(`/api/doc/${encodeURIComponent(docId)}`).then((r) => r.ok ? r.json() : null).catch(() => null);
-  if (data0 && data0.hasRaw) { openDownloadMenu(); return; }
+  if (data0 && isInteractive(data0)) { openDownloadMenu(); return; }
   return downloadOriginal();
 }
 
@@ -1460,7 +1524,7 @@ async function downloadOriginal() {
 
   // Interactive doc: source-patch the compressed payload so the edit survives the
   // doc's own JS re-render. Build {from,to} from the frame's original text + overlay.
-  if (data.hasRaw) {
+  if (isInteractive(data)) {
     const edits = [];
     for (const [anchor, entry] of Object.entries(data.overlay || {})) {
       const from = frameOrigText[anchor];
@@ -1726,9 +1790,11 @@ if (!document.body.hasAttribute('data-review-v3')) main();
 export const reviewBridge = {
  async init(id) { docId=id; mode='view'; return boot(); },
  async reload() { return boot(); },
- get state() { return {docId,anchorMap,commentMap,baseText,currentOverlay,canEdit,canSuggest,isDocOwner,interactive,frame}; },
+ get state() { return {docId,anchorMap,commentMap,baseText,currentOverlay,canEdit,canSuggest,isDocOwner,interactive,retainedOriginal,frame}; },
  readText: (el) => isGroup(el) ? readGroupText(el) : logicalText(el),
  setMode(next) { mode=next; applyMode(); },
+ cloneForStaticPreview,
+ exportOriginal: downloadRetainedOriginal,
  exportHtml: downloadOriginal,
  exportSnapshot: downloadSnapshot,
 };

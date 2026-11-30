@@ -153,6 +153,7 @@ viewer:{"pageTitle": "Marginroom · 审稿", "home": "Marginroom 首页", "docum
   "options": "文稿选项",
   "exitEdit": "退出原文编辑 · 返回浏览",
   "editSource": "直接编辑原文",
+  "exportOriginal": "下载原始 HTML",
   "export": "导出已接受的 HTML",
   "help": "审稿操作说明",
   "editStatus": "直接编辑原文 · 菜单退出返回浏览",

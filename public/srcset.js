@@ -1,0 +1,2 @@
+// URL-token phase of the HTML srcset algorithm: commas inside data URLs are not separators.
+export function srcsetReferences(text){const out=[];let p=0;while(p<text.length){while(/[\s,]/.test(text[p]||'')&&p<text.length)p++;const s=p;while(p<text.length&&!/\s/.test(text[p]))p++;let e=p;while(e>s&&text[e-1]===',')e--;if(e>s)out.push({s,e,url:text.slice(s,e)});if(e<p)continue;let parens=0;while(p<text.length){const c=text[p++];if(c==='(')parens++;if(c===')')parens=Math.max(0,parens-1);if(c===','&&!parens)break;}}return out;}
