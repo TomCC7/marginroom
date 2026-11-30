@@ -1,12 +1,13 @@
 // Real Bun HTTP server, Chromium and disposable SQLite/filesystem; no route mocks.
 import assert from 'node:assert/strict';
-import {mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
+import {mkdir, mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {openDb, getSuggestion, setDocAccess, saveOverlay} from '../db.js';
 import {machineAuth, digest} from '../machine-auth.js';
 import {launchBrowser} from './helpers/browser.mjs';
+import {srcsetReferences} from '../public/srcset.js';
 
 const dir = await mkdtemp(path.join(tmpdir(), 'import-render-mode-'));
 process.env.HS_DOCS_DIR = dir;
@@ -18,9 +19,13 @@ let server, browser;
 const entry = 'chapter/article.html';
 const editable = 'Review this exact 😀 wording.';
 const saved = 'Pre-existing accepted overlay.';
-const html = `<!doctype html><html><head><link rel="stylesheet" href="../assets/style.css"></head><body><h1>Static article</h1><p id="revise">${editable}</p><p><strong>Important</strong> <span>context stays visible.</span></p><p id="overlay">Original overlay target.</p><img src="../assets/pixel.svg" srcset="../assets/pixel.svg 1x" alt="Fixture figure"><button id="control">Run fixture</button><output id="counter">0</output></body></html>`;
+const html = `<!doctype html><html><head><link rel="stylesheet" href="../assets/style.css"></head><body><h1>Static article</h1><p id="revise">${editable}</p><p><strong>Important</strong> <span>context stays visible.</span></p><p id="overlay">Original overlay target.</p><img src="../assets/pixel.svg" srcset="../assets/pixel.svg 1x, ../assets/pixel.svg?hi=1 2x" alt="Fixture figure"><button id="control">Run fixture</button><output id="counter">0</output></body></html>`;
 const script = `document.querySelector('#control').onclick=()=>document.querySelector('#counter').textContent='1'`;
-const assets = {'assets/style.css':'body{margin:32px}p{color:rgb(12,34,56)}','assets/pixel.svg':'<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><rect width="20" height="20"/></svg>','assets/counter.js':script,'assets/unused.js':'throw Error("unreferenced")'};
+const imagePath = 'assets/pixel.svg';
+const image = color => `<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><rect width="20" height="20" fill="${color}"/></svg>`;
+const assets = {'assets/style.css':'body{margin:32px}p{color:rgb(12,34,56)}',[imagePath]:image('blue'),'assets/counter.js':script,'assets/unused.js':'throw Error("unreferenced")'};
+const childAssets = {...assets,[imagePath]:image('green')};
+const legacyImage = image('red');
 const pack = (name, source) => ({path:name,data:Buffer.from(source).toString('base64'),sha256:digest(source)});
 try {
   const {createApp} = await import('../server.js');
@@ -30,18 +35,25 @@ try {
     const r = await fetch(base+url,{method:body===undefined?'GET':'POST',headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},body:body===undefined?undefined:JSON.stringify(body)});
     const j=await r.json(); assert.equal(r.status,200,JSON.stringify(j)); return j;
   };
-  const importDoc = (source, markup, previous) => api('/api/imports',{entry,source,previous,files:[pack(entry,markup),...Object.entries(assets).map(([n,v])=>pack(n,v))]},machine.token);
+  const imageBytes = async url => {
+    const r = await fetch(url); assert.equal(r.status,200,url);
+    return Buffer.from(await r.arrayBuffer());
+  };
+  await mkdir(path.join(dir,'assets'));
+  await writeFile(path.join(dir,imagePath),legacyImage);
+  assert.deepEqual(await imageBytes(base+'/docs/'+imagePath),Buffer.from(legacyImage));
+  const importDoc = (source, markup, previous, members = assets) => api('/api/imports',{entry,source,previous,files:[pack(entry,markup),...Object.entries(members).map(([n,v])=>pack(n,v))]},machine.token);
   const interactive = await importDoc('interactive-fixture',html.replace('</body>','<script src="../assets/counter.js"></script></body>'));
   const parent = await importDoc('static-fixture',html);
   const childHtml = html.replace('Static article','Static article, second version');
-  const child = await importDoc('static-fixture',childHtml,parent.document);
+  const child = await importDoc('static-fixture',childHtml,parent.document,childAssets);
   const id = child.document;
   assert.equal(child.previous,parent.document); assert.equal(child.series,parent.series);
   const overlayAnchor = digest('Original overlay target.');
   saveOverlay(db,id,{[overlayAnchor]:{text:saved}},new Date().toISOString());
   const rows = table => db.prepare(`SELECT * FROM ${table} ORDER BY 1`).all();
   const importsBefore = rows('imported_documents');
-  const originalFiles = new Map([[`${id}.html`,childHtml],[`${id}.raw.html`,childHtml],[`bundles/${id}/${entry}`,childHtml],...Object.entries(assets).map(([n,v])=>[`bundles/${id}/${n}`,v])]);
+  const originalFiles = new Map([[`${id}.html`,childHtml],[`${id}.raw.html`,childHtml],[`bundles/${id}/${entry}`,childHtml],...Object.entries(childAssets).map(([n,v])=>[`bundles/${id}/${n}`,v])]);
   // Existing no-raw seed continues to work. Nested author content is conservative.
   await writeFile(path.join(dir,'plain.html'),'<p>Seed</p>');
   const seed=await api('/api/doc/plain'); assert.equal(seed.hasRaw,false); assert.equal(seed.renderMode,'static');
@@ -155,9 +167,31 @@ try {
   assert.equal(await frame.locator('#overlay').textContent(),saved);
   await page.locator('#more-btn').click(); const originalDownload=page.waitForEvent('download');
   await page.locator('#export-original-menu').click(); assert.deepEqual(await readFile(await (await originalDownload).path()),Buffer.from(childHtml));
-  await page.locator('#more-btn').click(); const reviewedDownload=page.waitForEvent('download');
-  await page.locator('#export-menu').click(); const reviewed=await readFile(await (await reviewedDownload).path(),'utf8');
+  const reviewedDownload = async () => {
+    await page.locator('#more-btn').click(); const download=page.waitForEvent('download');
+    const start=requests.length;
+    await page.locator('#export-menu').click();
+    const markup=await readFile(await (await download).path(),'utf8');
+    assert.deepEqual(requests.slice(start).filter(p=>p==='/api/assets'||p.startsWith('/docs/assets/')),[]);
+    return markup;
+  };
+  const assertBundleImage = async (reviewed, resourceBase, expected) => {
+    const attrs=await page.evaluate(markup=>{
+      const img=new DOMParser().parseFromString(markup,'text/html').querySelector('img');
+      return {src:img.getAttribute('src'),srcset:img.getAttribute('srcset')};
+    },reviewed);
+    assert.equal(attrs.src,'../assets/pixel.svg','reviewed export must keep the bundle-relative src');
+    assert.equal(attrs.srcset,'../assets/pixel.svg 1x, ../assets/pixel.svg?hi=1 2x');
+    for (const ref of [attrs.src,...srcsetReferences(attrs.srcset).map(r=>r.url)]) {
+      assert.deepEqual(await imageBytes(new URL(ref,base+resourceBase)),Buffer.from(expected));
+    }
+  };
+  const reviewed=await reviewedDownload();
   assert(reviewed.includes(editable+' Approved.')); assert(reviewed.includes(saved));
+  await assertBundleImage(reviewed,meta.resourceBase,childAssets[imagePath]);
+  await go(page,parent.document);
+  await assertBundleImage(await reviewedDownload(),(await api('/api/doc/'+parent.document)).resourceBase,assets[imagePath]);
+  console.log('PASS reviewed downloads retain src/srcset and resolve to distinct owning-bundle image bytes despite a legacy collision');
   for(const [name,expected] of originalFiles) assert.deepEqual(await readFile(path.join(dir,name)),Buffer.from(expected));
   assert.deepEqual(getSuggestion(db,hist.suggestion.id),historicalBefore);
   assert.deepEqual(rows('imported_documents').filter(r=>!newFixtureIds.has(r.doc)),importsBefore);

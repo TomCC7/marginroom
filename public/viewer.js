@@ -1581,23 +1581,27 @@ async function downloadOriginal() {
     }
   }
 
-  // Make uploaded local images portable without re-encoding (animated GIF bytes
-  // must survive). Never fetch remote URLs while preparing an export.
-  const assets = await fetch('/api/assets').then(r => r.json()).catch(() => ({ assets: [] }));
-  for (const img of body.querySelectorAll('img[src]')) {
-    const src = img.getAttribute('src');
-    if (!src || /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(src)) continue;
-    const name = src.split(/[?#]/)[0].split('/').pop();
-    if (!assets.assets?.includes(name)) continue;
-    const response = await fetch('/docs/assets/' + encodeURIComponent(name));
-    if (!response.ok) continue;
-    const blob = await response.blob();
-    img.src = await new Promise((resolve, reject) => {
-      const reader = new FileReader(); reader.onload = () => resolve(reader.result);
-      reader.onerror = reject; reader.readAsDataURL(blob);
-    });
-    // A responsive alternate could otherwise override the portable image.
-    img.removeAttribute('srcset');
+  // Bundle exports are HTML entries, not standalone packages. Keep the author's
+  // src/srcset so they resolve within the original bundle layout. Only legacy
+  // uploads use the flat shared asset store for portable images.
+  if (!data.resourceBase) {
+    // Preserve raw bytes (including animated GIFs); never fetch remote URLs.
+    const assets = await fetch('/api/assets').then(r => r.json()).catch(() => ({ assets: [] }));
+    for (const img of body.querySelectorAll('img[src]')) {
+      const src = img.getAttribute('src');
+      if (!src || /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(src)) continue;
+      const name = src.split(/[?#]/)[0].split('/').pop();
+      if (!assets.assets?.includes(name)) continue;
+      const response = await fetch('/docs/assets/' + encodeURIComponent(name));
+      if (!response.ok) continue;
+      const blob = await response.blob();
+      img.src = await new Promise((resolve, reject) => {
+        const reader = new FileReader(); reader.onload = () => resolve(reader.result);
+        reader.onerror = reject; reader.readAsDataURL(blob);
+      });
+      // A responsive alternate could otherwise override the portable image.
+      img.removeAttribute('srcset');
+    }
   }
   const out = '<!doctype html>\n' + doc.documentElement.outerHTML;
   saveHtmlFile(out, 'reviewed');
