@@ -31,7 +31,10 @@
   if(m.type==='tag-focus')marks.focus(m.id);
   if(m.type==='comment-groups')marks.sync(m.groups||[],m.mobile===true);
   if(m.type==='comment-state'){marks.retireRewrites(Array.isArray(m.retired)?m.retired:[],inline.anchor);marks.comments(m.comments||[],inline.anchor);marks.sync(m.groups||[],m.mobile===true)}
-  if(m.type==='inline-start'){inlineRequest=m.requestId;const el=find(m.anchor);if(el&&Number.isInteger(m.start)&&Number.isInteger(m.end)){picker.clear();if(typeof m.html==='string')el.innerHTML=m.html;inline.start(el,m.start,m.end,m.proposedText,m.foreign)}}
+  if(m.type==='inline-start'&&!inline.active){
+   inlineRequest=m.requestId;picker.clear();
+   if(!inline.start(find(m.anchor),m.html,m.proposedText)){send({type:'inline-failed',requestId:inlineRequest});inlineRequest=null}
+  }
   if(m.type==='inline-stop'){inlineRequest=null;inline.stop()}
   if(m.type==='restore-selection'){const el=find(m.anchor);if(el)inline.restoreSelection(el,m.start,m.end)}
   if(m.type==='sync'&&Array.isArray(m.blocks))for(const b of m.blocks){const el=find(b.anchor);if(!el||inline.anchor===b.anchor)continue;
@@ -46,7 +49,7 @@
   if(m.type==='locate'&&m.anchor?.match(/^c[23]:/)){picker.reveal(m.anchor).then(el=>{if(el===false)return;if(el)reveal(el,m.anchor);else send({type:'targetMissing',anchor:m.anchor})});return}
   if(m.type==='locate'){const el=document.querySelector(`[data-thread="${CSS.escape(m.id)}"]`)||find(m.anchor);if(el){reveal(el);if(m.highlight!==false)el.classList.add('record-focus');setTimeout(()=>el.classList.remove('record-focus'),1800)}}
   if(m.type==='visibility'){const controls=[...document.querySelectorAll('input,textarea,select')];if(!m.active){window.__staticScroll={x:scrollX,y:scrollY};send({type:'suspended',forms:controls.map(n=>({value:n.value,checked:n.checked,selected:n.tagName==='SELECT'?[...n.options].map(o=>o.selected):null}))})}else{if(Array.isArray(m.forms))controls.forEach((n,i)=>{const v=m.forms[i];if(v){n.value=v.value;n.checked=v.checked;if(n.tagName==='SELECT'&&Array.isArray(v.selected))[...n.options].forEach((o,j)=>o.selected=v.selected[j]===true)}});if(window.__staticScroll){const p=window.__staticScroll;scrollTo(p.x,p.y);requestAnimationFrame(()=>scrollTo(p.x,p.y))}}}
-  if(m.type==='clear-selection')getSelection().removeAllRanges();
+  if(m.type==='clear-selection'&&!inline.active)getSelection().removeAllRanges();
   if(m.type==='measure-selection')selection(m.requestId);
  });
  let selectionEpoch=0;
