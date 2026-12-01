@@ -1,6 +1,6 @@
 {
   "name": "marginroom",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "private": true,
   "description": "Imported HTML review with comments and paragraph suggestions",
   "type": "module",
