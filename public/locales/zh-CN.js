@@ -100,6 +100,8 @@ viewer:{"pageTitle": "Marginroom · 审稿", "home": "Marginroom 首页", "docum
   "writeComment": "写批注",
   "submitRevision": "提交建议",
   "submitting": "正在提交，请等待完成",
+  "draftSubmitting": "正在提交…",
+  "draftLockFailed": "无法暂停编辑。请先完成输入法组字，再重试。",
   "leaveEdits": "正文还有未保存的修改。可重试保存，或仅放弃尚未发送的修改；已经保存的正文不会撤回。",
   "leaveDraft": "草稿尚未提交。你可以继续编辑、提交后离开，或明确放弃草稿。",
   "discardHome": "放弃并返回首页",

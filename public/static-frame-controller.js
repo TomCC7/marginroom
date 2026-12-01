@@ -35,7 +35,11 @@
    inlineRequest=m.requestId;picker.clear();
    if(!inline.start(find(m.anchor),m.html,m.proposedText)){send({type:'inline-failed',requestId:inlineRequest});inlineRequest=null}
   }
-  if(m.type==='inline-stop'){inlineRequest=null;inline.stop()}
+  if(m.requestId===inlineRequest){
+   if(m.type==='inline-lock')send({type:'inline-locked',requestId:inlineRequest,attempt:m.attempt,body:inline.lock()});
+   if(m.type==='inline-unlock')inline.unlock();
+   if(m.type==='inline-stop'){inlineRequest=null;inline.stop()}
+  }
   if(m.type==='restore-selection'){const el=find(m.anchor);if(el)inline.restoreSelection(el,m.start,m.end)}
   if(m.type==='sync'&&Array.isArray(m.blocks))for(const b of m.blocks){const el=find(b.anchor);if(!el||inline.anchor===b.anchor)continue;
    if(el.innerHTML!==b.html){const s=getSelection(),n=s.rangeCount&&el.contains(s.focusNode)?offset(el,s.focusNode,s.focusOffset):null;

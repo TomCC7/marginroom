@@ -101,6 +101,8 @@ viewer:{"pageTitle": "Marginroom · Review", "home": "Marginroom home", "documen
   "writeComment": "Add comment",
   "submitRevision": "Submit revision",
   "submitting": "Submitting. Please wait",
+  "draftSubmitting": "Submitting…",
+  "draftLockFailed": "Could not pause editing. Finish any active text composition and retry.",
   "leaveEdits": "Some source edits are unsaved. Retry saving or discard only unsent edits; saved changes will remain.",
   "leaveDraft": "Your draft is not submitted. Keep editing, submit before leaving, or discard it.",
   "discardHome": "Discard and go home",

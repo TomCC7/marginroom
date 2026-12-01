@@ -68,8 +68,8 @@ try {
   await page.keyboard.press('Backspace');await settle();
   const after=await measure(),hostAfter=await hostScroll(),expected=middle.slice(0,-1);
   assert.equal(after.body,expected);assert.equal(after.caret,expected.length);
-  await page.locator('#draft-diff summary').click();
-  const marks=await page.locator('#draft-diff [data-inline-old]').allTextContents();
+  await page.locator('#draft-diff').click();
+  const marks=await page.locator('#draft-diff-content [data-inline-old]').allTextContents();
   const responsePromise=page.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).pathname==='/api/revision/'+id);
   await page.locator('#submit-draft').click();const response=await responsePromise,result=await response.json();
   console.log(JSON.stringify({disableScrollAnchoring,beforeY:before.y,maxY:before.maxY,afterY:after.y,caret:after.caret,marks:marks.map(t=>t.length),status:response.status(),error:result.error}));
@@ -110,9 +110,7 @@ try {
   await cdp.send('Input.insertText',{text:'中文'});
   await page.waitForFunction(()=>!document.querySelector('#submit-draft').disabled);
   assert.equal((await localState()).body,'中文'+expected);
-  await page.locator('#draft-diff summary').click();
-  assert.equal(await page.locator('#draft-diff ins').textContent(),'中文');
-  await page.locator('#draft-diff summary').click();
+  assert.equal(await page.locator('#draft-diff-content ins').textContent(),'中文');
   await mixed.evaluate(el=>{el.focus({preventScroll:true});getSelection().setBaseAndExtent(el.firstChild,0,el.firstChild,2)});
   const mixedScroll=(await localState()).scroll, mixedHostScroll=await hostScroll();
   await page.keyboard.press('Delete');assert.equal((await localState()).caret,0);
