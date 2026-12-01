@@ -22,7 +22,7 @@ export function initPreview({docId,bridge,staticPreview}){
  const toggle=document.createElement('button');toggle.id='preview-dock-toggle';toggle.type='button';toggle.setAttribute('aria-controls',controls.id);
  header.insertBefore(toggle,header.querySelector('.header-tools'));
  const row=document.createElement('div');row.className='topbar-row';
- for(const node of [...header.children])if(node!==controls)row.append(node);
+ for(const node of [...header.children])if(node!==controls&&node.id!=='draft-actions')row.append(node);
  header.prepend(row);
 
  function showDock(visible,persist=true){
@@ -80,8 +80,7 @@ export function initPreview({docId,bridge,staticPreview}){
   raf=0;if(p.mode==='article'||!currentFrame||!article.getClientRects().length)return;
   const dock=document.querySelector('.dock'),dockHeight=getComputedStyle(dock).display==='none'?0:dock.getBoundingClientRect().height;
   const viewportBottom=Math.min(innerHeight,(window.visualViewport?.offsetTop||0)+(window.visualViewport?.height||innerHeight));
-  const draftActions=document.querySelector('#draft-actions'),draftHeight=innerWidth<=600&&draftActions&&!draftActions.hidden?draftActions.getBoundingClientRect().height+8:0;
-  const availableHeight=Math.max(80,viewportBottom-article.getBoundingClientRect().top-dockHeight-draftHeight-8);
+  const availableHeight=Math.max(80,viewportBottom-article.getBoundingClientRect().top-dockHeight-8);
   article.style.height=availableHeight+'px';
   const style=getComputedStyle(article),px=v=>parseFloat(v)||0;
   const availableWidth=Math.max(1,article.clientWidth-px(style.paddingLeft)-px(style.paddingRight)),spaceHeight=Math.max(1,article.clientHeight-px(style.paddingTop)-px(style.paddingBottom));
@@ -121,7 +120,6 @@ export function initPreview({docId,bridge,staticPreview}){
  $('#preview-custom').onsubmit=e=>{e.preventDefault();const w=Number($('#preview-width').value),h=Number($('#preview-height').value);if(!validSize(w)||!validSize(h)){bind($('#preview-error'),'frame.sizeError');return}p.custom={width:w,height:h};p.rotated=false;unbind($('#preview-error'));$('#preview-error').textContent='';save();paint();measure()};
  new ResizeObserver(schedule).observe(article);new ResizeObserver(schedule).observe(header);
  new ResizeObserver(schedule).observe(document.querySelector('.dock'));
- const draftActions=document.querySelector('#draft-actions');if(draftActions){new ResizeObserver(schedule).observe(draftActions);new MutationObserver(schedule).observe(draftActions,{attributes:true,attributeFilter:['hidden']})}
  window.visualViewport?.addEventListener('resize',schedule);window.visualViewport?.addEventListener('scroll',schedule);
  window.addEventListener('resize',schedule);window.addEventListener('scroll',schedule,{passive:true});
  new MutationObserver(()=>{const f=staticPreview?.frame||bridge.state.frame;if(f!==currentFrame)update();else schedule()}).observe(root,{childList:true});

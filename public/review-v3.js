@@ -10,6 +10,7 @@ import {logicalText,logicalSelection} from './logical-text.js';
 import {createStaticPreview} from './static-preview.js';
 import {initPreview} from './preview-viewport.js';
 import {inlineDraftController,inlineDraftCSS} from './inline-draft.js';
+import {paintDraftDiff} from './inline-draft-diff.js';
 import {rangesConflict} from './range-patches.js';
 import {annotationAffordances} from './annotation-affordances.js';
 import {rememberDoc} from './entry-history.js';
@@ -48,9 +49,23 @@ function rewriteReason(s){
 function selectionReason(s,scope){return scope?rewriteReason(scope):s&&state().interactive?tr('review.interactiveOnly'):null}
 function rewriteAllowed(s){return !rewriteReason(s)}
 const inlineStyle=document.createElement('style');inlineStyle.textContent=inlineDraftCSS;document.head.append(inlineStyle);
-function draftChanged(m){if(!draft)return;draft.body=m.body;composing=!!m.composing;draft.rect=m.rect;positionDraft();status(()=>tr('review.draftStatus'),'dirty')}
+function renderDraftDiff(){paintDraftDiff($('#draft-diff-content'),draft.snapshot.baseText,draft.body,draft.foreign,tr)}
+function draftChanged({body,composing:ime}){
+ if(!draft||typeof body!=='string')return;
+ draft.body=body;composing=!!ime;draft.ready=true;$('#submit-draft').disabled=composing||busy;
+ if(!composing&&draft.previewText!==body){draft.previewText=body;renderDraftDiff()}
+}
+function toggleDraftDiff(open){
+ $('#draft-diff-content').hidden=!open;$('#draft-diff').setAttribute('aria-expanded',String(open));
+}
+function clearDraft(){
+ draft=null;composing=false;$('#draft-actions').hidden=true;$('#preview-mode').disabled=false;
+ toggleDraftDiff(false);$('#draft-diff-content').replaceChildren();
+}
+function draftStartFailed(){
+ clearDraft();toast(()=>tr('review.draftFailed'));status(()=>tr('review.draftFailed'),'error');
+}
 const inlineEditor=inlineDraftController({doc:document,onChange:draftChanged,onKey:k=>k==='cancel'?cancelDraft():submitDraft()});
-function positionDraft(){if(!draft)return;const actions=$('#draft-actions');if(phone.matches){actions.style.left='';actions.style.top='';return}let r=draft.rect;if(!r)return;if(staticPreview?.active){const b=staticPreview.frame.getBoundingClientRect(),scale=b.width/staticPreview.frame.offsetWidth;r={left:b.left+r.left*scale,top:b.top+(r.top+r.height)*scale}}else r={left:r.left,top:r.top+r.height};actions.style.left=Math.max(12,Math.min(innerWidth-300,r.left))+'px';actions.style.top=Math.max(75,Math.min(innerHeight-90,r.top+8))+'px'}
 async function startInline(){
  const s=elementScope(selected);if(!s||busy||draft)return;if(rewriteReason(s))return toast(()=>rewriteReason(s));
  busy=true;
@@ -58,12 +73,14 @@ async function startInline(){
   const snapshot=await api(`/api/revision/${encodeURIComponent(docId)}?anchor=${encodeURIComponent(s.anchor)}`,undefined,'GET');
   if(snapshot.baseText!==s.baseText)throw Error(tr('review.sourceChanged'));
   const foreign=snapshot.records.filter(r=>r.kind==='rewrite'&&r.status==='open'&&!r.canUpdate).flatMap(r=>{const loc=locateRecord(r,snapshot.baseText,decode);return loc.stale||loc.fallback?[]:[{id:r.id,...loc,next:decode(r.body)}]});
-  draft={...s,quote:snapshot.proposedText,body:snapshot.proposedText,snapshot,foreign,requestId:crypto.randomUUID?.()||'inline'+Date.now()};
-  selectionUI(null);$('#draft-actions').hidden=false;picker?.clear();
-  if(staticPreview?.active)staticPreview.send({type:'inline-start',anchor:s.anchor,start:0,end:s.baseText.length,requestId:draft.requestId,html:clean.get(s.anchor).html,proposedText:snapshot.proposedText,foreign});
-  else {getBlock(s.anchor).innerHTML=clean.get(s.anchor).html;inlineEditor.start(getBlock(s.anchor),0,s.baseText.length,snapshot.proposedText,foreign)}
+  const sessionId=crypto.randomUUID?.()||'inline'+Date.now();
+  draft={...s,quote:snapshot.proposedText,body:snapshot.proposedText,snapshot,foreign,sessionId,requestId:sessionId,ready:false,frame:staticPreview?.active===true};
+  selectionUI(null);$('#draft-actions').hidden=false;$('#submit-draft').disabled=true;$('#preview-mode').disabled=true;picker?.clear();
+  const html=clean.get(s.anchor).html;
+  if(draft.frame)staticPreview.send({type:'inline-start',anchor:s.anchor,requestId:sessionId,html,proposedText:snapshot.proposedText});
+  else if(!inlineEditor.start(getBlock(s.anchor),html,snapshot.proposedText))return draftStartFailed();
   status(()=>tr('review.draftStatus'),'dirty');
- }catch(e){toast(()=>errorText(e));status(()=>tr('review.draftFailed'),'error')}finally{busy=false}
+ }catch(e){if(draft)draftStartFailed();else{toast(()=>errorText(e));status(()=>tr('review.draftFailed'),'error')}}finally{busy=false;if(draft?.ready)$('#submit-draft').disabled=composing}
 }
 function staticSelection(m){
  const s=m.selection,c=clean.get(m.anchor),r=s?.rect,grouped=getBlock(m.anchor)?.hasAttribute('data-hs-group');
@@ -77,8 +94,14 @@ function staticSelection(m){
 function staticMessage(m){
  if(m.type==='reading-position'){reading?.onMessage(m);return}
  if(state().interactive)return;
- if(m.type==='inline-change'){if(draft&&m.requestId===draft.requestId&&typeof m.body==='string'&&m.body.length<=200000)draftChanged(m);return}
- if(m.type==='inline-key'){if(!draft||m.requestId!==draft.requestId)return;if(m.key==='cancel')cancelDraft();else if(m.key==='submit')submitDraft();return}
+ if(m.type==='inline-failed'){if(draft?.sessionId===m.requestId)draftStartFailed();return}
+ if(m.type==='inline-change'){if(draft?.sessionId===m.requestId)draftChanged(m);return}
+ if(m.type==='inline-locked'){
+  const lock=draft?.pendingLock;
+  if(lock&&draft.sessionId===m.requestId&&lock.attempt===m.attempt)lock.resolve(typeof m.body==='string'?m.body:null);
+  return;
+ }
+ if(m.type==='inline-key'){if(!draft||m.requestId!==draft.sessionId)return;if(m.key==='cancel')cancelDraft();else if(m.key==='submit')submitDraft();return}
  if(m.type==='elementTarget'){pickTarget(m,staticPreview.frame);return}
  if(m.type==='targetCleared'){if($('#composer').hidden)clearSelection();return}
  if(m.type==='targetMissing'){missingTarget(m.anchor);return}
@@ -384,17 +407,50 @@ async function sendComment(){
  }catch(e){toast(()=>errorText(e));status(()=>e.reason==='maintenance'?errorText(e):tr('review.commentFailed'),'error')}finally{busy=false;$('#send-comment').disabled=false}
 }
 
-function cancelDraft(){if(!draft||busy)return;const saved=draft;inlineEditor.stop();staticPreview?.send({type:'inline-stop'});draft=null;composing=false;$('#draft-actions').hidden=true;decorate();if(staticPreview?.active)staticPreview.send({type:'restore-selection',anchor:saved.anchor,start:saved.rangeStart,end:saved.rangeEnd});else inlineEditor.restoreSelection(getBlock(saved.anchor),saved.rangeStart,saved.rangeEnd);status(()=>tr('review.draftCanceled'))}
+function stopDraft(current){
+ if(current.frame)staticPreview.send({type:'inline-stop',requestId:current.sessionId});else inlineEditor.stop();
+ clearDraft();
+}
+function cancelDraft(){
+ if(!draft||busy)return;
+ const saved=draft;stopDraft(saved);decorate();
+ if(saved.frame)staticPreview.send({type:'restore-selection',anchor:saved.anchor,start:saved.rangeStart,end:saved.rangeEnd});
+ else inlineEditor.restoreSelection(getBlock(saved.anchor),saved.rangeStart,saved.rangeEnd);
+ status(()=>tr('review.draftCanceled'));
+}
+function lockFrameDraft(current){
+ // The frame owns the native edit buffer. Wait for its locked snapshot rather
+ // than sending the shell's last (potentially one input behind) notification.
+ return new Promise((resolve,reject)=>{
+  const attempt=(current.lockAttempt||0)+1;current.lockAttempt=attempt;
+  const timer=setTimeout(()=>reject(Error(tr('review.draftLockFailed'))),1500);
+  current.pendingLock={attempt,resolve:body=>{clearTimeout(timer);resolve(body)}};
+  staticPreview.send({type:'inline-lock',requestId:current.sessionId,attempt});
+ });
+}
 async function submitDraft(){
- if(!draft||busy||composing)return;const current=draft;if(current.quote===current.body){cancelDraft();return}
- busy=true;$('#submit-draft').disabled=true;
+ if(!draft?.ready||busy||composing)return;
+ const current=draft;
+ busy=true;$('#submit-draft').disabled=true;$('#cancel-draft').disabled=true;
+ bind($('#draft-status'),'review.submitting');bind($('#submit-draft span'),'review.draftSubmitting');
  try{
-  const payload={anchor:current.anchor,version:current.snapshot.version,sourceHash:current.snapshot.sourceHash,proposedText:current.body,requestId:current.requestId,author:myName};
+  const body=current.frame?await lockFrameDraft(current):inlineEditor.lock();
+  if(body===null){toast(()=>tr('review.draftLockFailed'));return}
+  draftChanged({body,composing:false});
+  if(current.quote===body){busy=false;cancelDraft();return}
+  const payload={anchor:current.anchor,version:current.snapshot.version,sourceHash:current.snapshot.sourceHash,proposedText:body,requestId:current.requestId,author:myName};
   // A changed payload needs a fresh receipt key after a rejected/ambiguous retry.
   const serialized=JSON.stringify(payload);if(current.attempt&&current.attempt!==serialized){current.requestId=crypto.randomUUID();payload.requestId=current.requestId}current.attempt=JSON.stringify(payload);
   const res=await api(`/api/revision/${encodeURIComponent(docId)}`,payload);
-  inlineEditor.stop();staticPreview?.send({type:'inline-stop'});draft=null;$('#draft-actions').hidden=true;await refresh();active=res.snapshot.records.find(r=>r.canUpdate)?.id||null;render();status(()=>tr('review.revisionSaved'));toast(()=>tr('review.sourceUnchanged'));
- }catch(e){toast(()=>errorText(e));status(()=>e.reason==='maintenance'?errorText(e):tr('review.draftRetained'),'error')}finally{busy=false;$('#submit-draft').disabled=false}
+  stopDraft(current);await refresh();active=res.snapshot.records.find(r=>r.canUpdate)?.id||null;render();status(()=>tr('review.revisionSaved'));toast(()=>tr('review.sourceUnchanged'));
+ }catch(e){toast(()=>errorText(e));status(()=>e.reason==='maintenance'?errorText(e):tr('review.draftRetained'),'error')}finally{
+  delete current.pendingLock;
+  if(draft===current){
+   if(current.frame)staticPreview.send({type:'inline-unlock',requestId:current.sessionId});else inlineEditor.unlock();
+  }
+  busy=false;$('#submit-draft').disabled=composing;$('#cancel-draft').disabled=false;
+  bind($('#draft-status'),'viewer.unsentRevision');bind($('#submit-draft span'),'review.submitRevision');
+ }
 }
 function beginInput(e,sel=getSelection()){
  if(e.target.closest?.('[data-inline-editor]'))return;
@@ -508,7 +564,7 @@ async function main(){
  document.addEventListener('selectionchange',captureSelection);
  document.addEventListener('preview-change',()=>{marks.sync(staticPreview?.active?[]:commentGroups(),phone.matches);staticPreview?.send({type:'comment-groups',groups:commentGroups(),mobile:phone.matches})});
  window.addEventListener('resize',()=>{marks.sync(staticPreview?.active?[]:commentGroups(),phone.matches);staticPreview?.send({type:'comment-groups',groups:commentGroups(),mobile:phone.matches})});
- document.addEventListener('preview-geometry',()=>{positionDraft();if(staticPreview?.active)staticPreview.send({type:'measure-selection'})});
+ document.addEventListener('preview-geometry',()=>{if(staticPreview?.active)staticPreview.send({type:'measure-selection'})});
  for(const button of [$('#selection-action'),$('#mobile-add-comment')]){button.onpointerdown=armSelection;button.onpointercancel=()=>{selectionPress=null;selectionCapture=null;captureSelection()};button.onclick=()=>showComposer()}
  $('#target-parent').innerHTML=icon('chevronDown',{size:16})+'<span></span>';bind($('#target-parent span'),'review.parent');$('#selection-action').innerHTML=icon('message',{size:16})+'<span></span>';bind($('#selection-action span'),'review.writeComment');
  $('#target-parent').onclick=()=>navigateTarget('parent');
@@ -518,15 +574,15 @@ async function main(){
  $('#article').addEventListener('click',e=>{if([$('#article'),root].includes(e.target))dismissTarget()});
  for(const b of [$('#selection-suggest')]){b.onpointerdown=armSelection;b.onclick=()=>showComposer(null,'rewrite')}
  $('#cancel-selection').onclick=()=>{changeMode('read');clearSelection(true);picker?.clear();staticPreview?.send({type:'clearTarget'});state().frame?.contentWindow?.postMessage({type:'clearTarget'},'*')};$('#close-composer').onclick=closeComposer;phone.addEventListener('change',captureSelection);$('#cancel-comment').onclick=closeComposer;$('#shade').onclick=closeComposer;$('#send-comment').onclick=sendComment;
- root.addEventListener('beforeinput',beginInput);root.addEventListener('input',handleInput);root.addEventListener('compositionstart',e=>{beginInput(e);composing=true});root.addEventListener('compositionend',e=>{composing=false;handleInput(e)});
+ root.addEventListener('beforeinput',beginInput);root.addEventListener('input',handleInput);root.addEventListener('compositionstart',e=>{if(!e.target.closest?.('[data-inline-editor]')){beginInput(e);composing=true}});root.addEventListener('compositionend',e=>{if(!e.target.closest?.('[data-inline-editor]')){composing=false;handleInput(e)}});
  root.addEventListener('paste',e=>{if(e.target.closest?.('[data-inline-editor]'))return;if(mode==='read'||state().interactive||reloading)return;e.preventDefault();const text=e.clipboardData.getData('text/plain');if(/[\r\n]/.test(text)){toast(()=>tr('review.pasteParagraph'));return}let blocked=false;beginInput({target:e.target,inputType:'insertText',preventDefault(){blocked=true}});if(blocked)return;document.execCommand('insertText',false,text);handleInput(e)});
  // In edit mode decorate() already restores accepted HTML; never reset a live edit buffer on refocus.
  root.addEventListener('focusout',e=>{const el=e.target.closest('[data-hs-anchor]'),b=el&&editBuffers.get(el.dataset.hsAnchor);if(mode==='edit'&&el&&b&&b.seq>b.saved)saveEdit(el)});
- $('#submit-draft').onclick=submitDraft;$('#cancel-draft').onclick=cancelDraft;
+ $('#draft-diff').onclick=()=>toggleDraftDiff($('#draft-diff-content').hidden);$('#submit-draft').onclick=submitDraft;$('#cancel-draft').onclick=cancelDraft;
  $('#name-btn').onclick=nameMenu;$('#share-btn').onclick=shareMenu;$('#more-btn').onclick=()=>{pop(()=>`<h3>${tr('review.options')}</h3>`+ (state().canEdit?'<button id="direct-edit-menu">'+(mode==='edit'?tr('review.exitEdit'):tr('review.editSource'))+'</button>':'')+`<button id="history-menu">${tr('review.history')}</button><button id="export-menu">${tr('review.export')}</button>${state().retainedOriginal&&!state().interactive?`<button id="export-original-menu">${tr('review.exportOriginal')}</button>`:''}<button id="help-menu">${tr('review.help')}</button>`,$('#more-btn'));if($('#direct-edit-menu'))$('#direct-edit-menu').onclick=()=>{changeMode(mode==='edit'?'read':'edit');closePop();status(()=>mode==='edit'?tr('review.editStatus'):tr('review.backBrowse'))};$('#history-menu').onclick=showHistory;$('#export-menu').onclick=async()=>{if(draft||editTimers.size||editInflight)return toast(()=>tr('review.finishExport'));closePop();await bridge.exportHtml()};if($('#export-original-menu'))$('#export-original-menu').onclick=()=>{closePop();void bridge.exportOriginal()};$('#help-menu').onclick=()=>{toast(()=>tr('review.helpText'));closePop()}};
  $('#hs-versions').onclick=async e=>{const b=e.target.closest('button');if(b?.dataset.previewVersion){const r=await fetch(`/api/version/${encodeURIComponent(docId)}/${b.dataset.previewVersion}`).then(r=>r.json());$('#version-'+b.dataset.previewVersion).textContent=JSON.stringify(r.overlay,null,2)}if(b?.dataset.restoreVersion){if(draft||!confirm(tr('review.restoreConfirm')))return;try{await api(`/api/restore/${encodeURIComponent(docId)}`,{versionId:Number(b.dataset.restoreVersion)});await refresh(true);showHistory()}catch(err){toast(()=>errorText(err))}}};
  document.addEventListener('pointerdown',e=>{if(e.target.closest('[data-locale-select]'))return;if(!e.target.closest('#popover,#name-btn,#share-btn,#more-btn'))closePop()});
- document.addEventListener('keydown',e=>{if($('#leave-dialog').open){if(e.key==='Escape'){e.preventDefault();stayHere()}return}if(!$('#composer').hidden)return;if(e.key==='Escape'){if(!$('#popover').hidden){e.preventDefault();closePop(true);return}if(!$('#selection-context').hidden&&dismissTarget(true)){e.preventDefault();return}picker?.clear();staticPreview?.send({type:'clearTarget'});state().frame?.contentWindow?.postMessage({type:'clearTarget'},'*');if(draft)cancelDraft();else{closeComposer();closeDiscussion();closeNav();closePop();$('#hs-versions').classList.remove('open')}}if((e.ctrlKey||e.metaKey)&&e.key==='Enter'&&draft){e.preventDefault();submitDraft()}});
+ document.addEventListener('keydown',e=>{if(e.isComposing||e.keyCode===229)return;if($('#leave-dialog').open){if(e.key==='Escape'){e.preventDefault();stayHere()}return}if(!$('#composer').hidden)return;if(e.key==='Escape'){if(!$('#popover').hidden){e.preventDefault();closePop(true);return}if(!$('#selection-context').hidden&&dismissTarget(true)){e.preventDefault();return}picker?.clear();staticPreview?.send({type:'clearTarget'});state().frame?.contentWindow?.postMessage({type:'clearTarget'},'*');if(draft)cancelDraft();else{closeComposer();closeDiscussion();closeNav();closePop();$('#hs-versions').classList.remove('open')}}if((e.ctrlKey||e.metaKey)&&e.key==='Enter'&&draft){e.preventDefault();submitDraft()}});
  window.addEventListener('beforeunload',e=>{if(unsavedDrafts()){e.preventDefault();e.returnValue=tr('review.unsaved')}});
  syncDiscussion();matchMedia('(max-width:1100px)').addEventListener('change',syncDiscussion);
  if(innerWidth<=1100)$('#nav-toggle').setAttribute('aria-expanded','false');setInterval(poll,5000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)poll()});
@@ -557,7 +613,7 @@ function paintViewerLocale(){
  syncDiscussion();
  $('#nav-toggle').setAttribute('aria-label',tr($('#nav-toggle').getAttribute('aria-expanded')==='true'?'review.collapseNav':'review.expandNav'));
  for(const el of root.querySelectorAll('[data-hs-group]'))if(mode==='suggest')el.title=tr('review.groupRevisionHelp');
- inlineEditor.locale?.();marks.locale?.();
+ inlineEditor.locale();if(draft?.ready&&!composing)renderDraftDiff();marks.locale?.();
  staticPreview?.send({type:'locale',locale:locale.language});
  if(state().interactive)state().frame?.contentWindow?.postMessage({type:'locale',locale:locale.language},'*');
 }

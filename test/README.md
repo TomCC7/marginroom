@@ -154,7 +154,10 @@ records, split/merge discussion history and both acceptance orders with real SQL
 `bun test/continuous-revision.browser.mjs` exercises ordinary/static 1440/390
 save, reentry, distant editing and save/reload, stable IDs/replies, withdrawal/cancel,
 foreign overlap and stale draft retention. `bun test/draft-diff.browser.mjs`
-checks native undo/redo/IME and inline deletion flow, including long cross-line runs.
+checks native undo/redo/IME, clean editor nodes and the separate diff preview, including long cross-line runs.
+`bun test/inline-submit-lock.browser.mjs` checks real pointer/typing with the Diff
+open and holds real maintenance-rejected and successful revision responses to
+verify read-only submission and recovery in both renderers at 1440/390.
 `REVISION_RUNTIME` selects an independent CURRENT-derived candidate; optional
 `REVISION_ARTIFACTS` selects native screenshot/evidence output.
 
